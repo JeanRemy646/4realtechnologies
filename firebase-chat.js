@@ -268,7 +268,7 @@ import { getFirestore, collection, doc, addDoc, getDoc, getDocs, onSnapshot, ord
             if (isAdmin) return;
             const lastSeen = snapshot.exists() ? messageDate(snapshot.data().lastSeen) : null;
             const online = Boolean(lastSeen && Date.now() - lastSeen.getTime() < 75000);
-            setStatus(online ? 'Online now' : 'Usually replies as soon as possible', online);
+            setStatus(online ? 'Online now' : 'Away - leave a message anytime', online);
         }, (error) => {
             setStatus('Availability unavailable', false);
             setNotice(`Unable to check availability: ${error.message}`);
@@ -306,7 +306,17 @@ import { getFirestore, collection, doc, addDoc, getDoc, getDocs, onSnapshot, ord
     async function restoreVisitorConversation() {
         const savedId = localStorage.getItem(conversationStorageKey);
         if (!savedId) return;
-        const conversationSnapshot = await getDoc(doc(db, 'conversations', savedId));
+        let conversationSnapshot;
+        try {
+            conversationSnapshot = await getDoc(doc(db, 'conversations', savedId));
+        } catch (error) {
+            if (error.code !== 'permission-denied' && error.code !== 'firestore/permission-denied') {
+                throw error;
+            }
+            localStorage.removeItem(conversationStorageKey);
+            setNotice('Your previous conversation could not be restored. You can start a new message.');
+            return;
+        }
         if (!conversationSnapshot.exists()) {
             localStorage.removeItem(conversationStorageKey);
             return;
@@ -526,7 +536,7 @@ import { getFirestore, collection, doc, addDoc, getDoc, getDocs, onSnapshot, ord
             $('chatAdminButton').textContent = 'Admin';
             $('chatTitle').textContent = 'Chat with Remy';
             $('chatThreadTitle').textContent = 'Start a conversation';
-            $('chatThreadSubtitle').textContent = 'Usually replies as soon as possible';
+            $('chatThreadSubtitle').textContent = 'Leave a message anytime; I will reply when I am back.';
             $('chatVisitorIntro').hidden = false;
             $('chatConversationList').replaceChildren();
             renderMessages([]);
@@ -739,7 +749,7 @@ import { getFirestore, collection, doc, addDoc, getDoc, getDocs, onSnapshot, ord
         $('chatVisitorName').addEventListener('change', () => {
             localStorage.setItem(visitorNameStorageKey, $('chatVisitorName').value.trim().slice(0, 60));
         });
-        setStatus('Usually replies as soon as possible', false);
+        setStatus('Away - leave a message anytime', false);
         if (isSignInWithEmailLink(auth, window.location.href)) {
             const savedEmail = localStorage.getItem(adminEmailStorageKey);
             if (savedEmail) {
