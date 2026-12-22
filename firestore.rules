@@ -1,0 +1,90 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.uid == 'fATJr8Y2g1cEfg0NyV0k078XPEX2';
+    }
+
+    function ownsConversation(conversationId) {
+      return signedIn()
+        && get(/databases/$(database)/documents/conversations/$(conversationId)).data.visitorUid == request.auth.uid;
+    }
+
+    function isExpiredConversation(conversationId) {
+      let conversation = get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+      return conversation.lastActivity is timestamp
+        && conversation.lastActivity < request.time - duration.value(30, 'd');
+    }
+
+    function validConversationSummaryUpdate(conversationId) {
+      let message = getAfter(/databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.lastMessageId));
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'lastActivity', 'lastMessage', 'lastSenderUid', 'lastMessageId'
+        ])
+        && request.resource.data.lastActivity == request.time
+        && request.resource.data.lastMessage is string
+        && request.resource.data.lastMessage.size() > 0
+        && request.resource.data.lastMessage.size() <= 2000
+        && request.resource.data.lastSenderUid == request.auth.uid
+        && request.resource.data.lastMessageId is string
+        && request.resource.data.lastMessageId.size() <= 128
+        && message.data.senderUid == request.auth.uid
+        && message.data.body == request.resource.data.lastMessage
+        && message.data.createdAt == request.time;
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isAdmin() || (signedIn() && resource.data.visitorUid == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if signedIn()
+        && !isAdmin()
+        && request.auth.token.firebase.sign_in_provider == 'anonymous'
+        && request.resource.data.keys().hasAll([
+          'visitorUid', 'visitorName', 'createdAt', 'lastActivity', 'lastMessage', 'lastSenderUid'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'visitorUid', 'visitorName', 'createdAt', 'lastActivity', 'lastMessage', 'lastSenderUid', 'lastMessageId'
+        ])
+        && request.resource.data.visitorUid == request.auth.uid
+        && request.resource.data.visitorName is string
+        && request.resource.data.visitorName.size() <= 60
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastActivity == request.time
+        && request.resource.data.lastMessage == ''
+        && request.resource.data.lastSenderUid == ''
+        && (!request.resource.data.keys().hasAny(['lastMessageId'])
+          || request.resource.data.lastMessageId == '');
+      allow update: if (isAdmin() || ownsConversation(conversationId))
+        && validConversationSummaryUpdate(conversationId);
+      allow delete: if isAdmin() && isExpiredConversation(conversationId);
+
+      match /messages/{messageId} {
+        allow read: if isAdmin() || ownsConversation(conversationId);
+        allow create: if signedIn()
+          && request.resource.data.keys().hasAll(['senderUid', 'body', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['senderUid', 'body', 'createdAt'])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 2000
+          && request.resource.data.createdAt == request.time
+          && (isAdmin() || ownsConversation(conversationId));
+        allow update: if false;
+        allow delete: if isAdmin() && isExpiredConversation(conversationId);
+      }
+    }
+
+    match /chatMeta/presence {
+      allow read: if signedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['lastSeen'])
+        && request.resource.data.lastSeen is timestamp;
+      allow delete: if false;
+    }
+  }
+}
